@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'unsafe-inline';style-src 'unsafe-inline';connect-src 'none';worker-src 'self';img-src 'self';form-action 'none';base-uri 'none'">
+<link rel="apple-touch-icon" href="icone.png"><meta name="apple-mobile-web-app-title" content="Récupération"><meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><title>Récupération Xel Horizon</title>
+<style>:root{color-scheme:light dark}*{box-sizing:border-box}body{font:17px/1.45 -apple-system,system-ui,sans-serif;margin:0;background:#f4f5f8;color:#16181d}main{max-width:620px;margin:auto;padding:20px 16px 60px}h1{font-size:25px;margin:8px 0}h2{font-size:20px;margin:0 0 8px}section{background:#fff;border-radius:16px;padding:18px;margin:16px 0}label{display:block;margin:14px 0 4px;font-weight:600}input,button,textarea{font:inherit;width:100%;border-radius:12px;padding:13px;border:1px solid #8a90a0;background:inherit;color:inherit}button{background:#c8102e;color:#fff;border:0;font-weight:650;margin-top:16px;min-height:48px}button.s{background:#2b3040}button:disabled{opacity:.5}.etat{margin-top:14px;white-space:pre-wrap;font-weight:600}.mot{font:600 19px/1.6 ui-monospace,monospace;border:2px dashed #8a90a0;border-radius:12px;padding:12px;overflow-wrap:anywhere}details p{margin:8px 0}.n{opacity:.75;font-size:15px}@media(prefers-color-scheme:dark){body{background:#101218;color:#eef0f5}section{background:#1b1e27}}</style></head>
+<body><main><h1>Récupération Xel Horizon</h1><p class="n">Tout se passe sur cet appareil, cette page ne peut rien envoyer. Pour être tranquille : activer le mode Avion avant de choisir la clé.</p><p class="n" id="hors" role="status"></p>
+<section><h2>Ouvrir une sauvegarde</h2><label for="sv">1. Sauvegarde (.xhc)</label><input id="sv" type="file"><label for="cl">2. Clé privée (.pem)</label><input id="cl" type="file"><label for="ph">3. Phrase de récupération</label><input id="ph" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"><button id="ouvrir">Ouvrir</button><p class="etat" id="eo" role="status"></p><div id="res"></div></section>
+</main>
+<script>
+'use strict';
+const XH=(()=>{const S=crypto.subtle,te=new TextEncoder(),td=new TextDecoder('utf-8',{fatal:true});
+const hx=b=>[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('');
+const cat=(...c)=>{const a=new Uint8Array(c.reduce((s,x)=>s+x.length,0));let p=0;for(const x of c){a.set(x,p);p+=x.length;}return a;};
+const tlv=(t,d)=>{let n=d.length;const l=[];if(n<128)l.push(n);else{for(;n;n=Math.floor(n/256))l.unshift(n%256);l.unshift(128|l.length);}return cat(Uint8Array.of(t,...l),d);};
+
+const non=m=>{throw Error(m);};
+function lire(b,p=0){const t=b[p];let n=b[p+1],i=p+2;if(n===128||n===undefined)non('FORMAT');if(n>128){const k=n&127;if(k>5)non('FORMAT');n=0;for(let j=0;j<k;j++)n=n*256+b[i++];}if(i+n>b.length)non('FORMAT');return{t,v:b.subarray(i,i+n),f:i+n};}
+const fils=b=>{const r=[];for(let p=0;p<b.length;){const x=lire(b,p);r.push(x);p=x.f;}return r;};
+const b64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+const PB='2a864886f70d01050d',KD='2a864886f70d01050c',HS='2a864886f70d0209',CBC='60864801650304012a',GCM='60864801650304012e',AUTH='2a864886f70d0109100117';
+async function derive(ph,sel,it,u){const k=await S.importKey('raw',te.encode(ph.normalize('NFKC')),'PBKDF2',false,['deriveKey']);return S.deriveKey({name:'PBKDF2',hash:'SHA-256',salt:sel,iterations:it},k,{name:'AES-CBC',length:256},false,[u]);}
+async function ouvrirCle(pem,ph){const m=pem.match(/-----BEGIN ENCRYPTED PRIVATE KEY-----([\s\S]+?)-----END/);if(!m)non('CLE_NON_RECONNUE');
+ const [alg,ch]=fils(lire(b64(m[1].replace(/\s/g,''))).v),[o,p]=fils(alg.v);if(hx(o.v)!==PB)non('CLE_NON_RECONNUE');const [k,e]=fils(p.v),[ko,kp]=fils(k.v),[eo,iv]=fils(e.v),q=fils(kp.v);
+ if(hx(eo.v)!==CBC)non('CLE_FORMAT_ANCIEN');if(hx(ko.v)!==KD||!q.some(x=>x.t===48&&hx(fils(x.v)[0].v)===HS))non('CLE_NON_RECONNUE');
+ const it=[...q[1].v].reduce((a,x)=>a*256+x,0);let d;try{d=new Uint8Array(await S.decrypt({name:'AES-CBC',iv:iv.v},await derive(ph,q[0].v,it,'decrypt'),ch.v));return await S.importKey('pkcs8',d,{name:'RSA-OAEP',hash:'SHA-256'},false,['decrypt']);}catch{non('PHRASE_OU_CLE_INCORRECTE');}finally{d?.fill(0);}}
+async function ouvrir(b,cle){const z=lire(b);if(z.f!==b.length)non('FORMAT');const [o,c]=fils(z.v);if(hx(o.v)!==AUTH)non('FORMAT');const e=fils(lire(c.v).v),i=e.findIndex(x=>x.t===48),E=fils(e[i].v),a=fils(E[1].v);if(hx(a[0].v)!==GCM)non('FORMAT');
+ const iv=fils(a[1].v)[0].v,corps=E[2].t===160?cat(...fils(E[2].v).map(x=>x.v)):E[2].v,ad=e[i+1]?.t===161?tlv(49,e[i+1].v):new Uint8Array(),tag=e.slice(i+1).find(x=>x.t===4).v;
+ for(const r of fils(e.find(x=>x.t===49).v)){const w=fils(r.v).at(-1).v;let k;try{k=new Uint8Array(await S.decrypt('RSA-OAEP',cle,w));}catch{continue;}
+  try{return new Uint8Array(await S.decrypt({name:'AES-GCM',iv,additionalData:ad,tagLength:128},await S.importKey('raw',k,'AES-GCM',false,['decrypt']),cat(corps,tag)));}catch{non('SAUVEGARDE_ALTEREE');}finally{k.fill(0);}}
+ non('CETTE_CLE_NE_CORRESPOND_PAS');}
+async function detar(gz){const b=new Uint8Array(await new Response(new Blob([gz]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()),r=new Map(),s=(p,n)=>td.decode(b.subarray(p,p+n)).split('\0')[0];
+ for(let p=0;p+512<=b.length&&b[p];){const n=s(p+345,155),nom=(n?n+'/':'')+s(p,100),t=parseInt(s(p+124,12),8)||0;if(b[p+156]===48||b[p+156]===0)r.set(nom.replace(/^[^/]*\//,''),b.subarray(p+512,p+512+t));p+=512+Math.ceil(t/512)*512;}return r;}
+async function xel(clair){const o=JSON.parse(td.decode(clair)),h=async x=>hx(await S.digest('SHA-256',te.encode(x)));if(o.sha256!==await h(JSON.stringify(o.charge))||o.charge?.version!==2||o.charge.perimetre!=='xel-direction-portable')non('XEL_NON_VERIFIE');return o.charge;}
+async function tout(f,cle){const d=await ouvrir(f,cle);if(d[0]===31&&d[1]===139){const F=await detar(d);const M=F.get('MANIFEST.json');if(!M)non('ARCHIVE_INCOMPLETE');for(const[n,h]of Object.entries(JSON.parse(td.decode(M)).fichiers))if(!F.has(n)||hx(await S.digest('SHA-256',F.get(n)))!==h)non('ARCHIVE_ALTEREE');const c=F.get('xel/xel-direction.cms');return{type:'archive',clair:d,fichiers:F,xel:c?await xel(await ouvrir(c,cle)):null};}
+ try{return{type:'xel',clair:d,xel:await xel(d)};}catch{return{type:'fichier',clair:d};}}
+return{ouvrirCle,tout};})();
+const $=i=>document.getElementById(i),E={PHRASE_OU_CLE_INCORRECTE:'La phrase ou le fichier clé ne convient pas.',CETTE_CLE_NE_CORRESPOND_PAS:'Cette clé n’ouvre pas cette sauvegarde.',CLE_FORMAT_ANCIEN:'Cette clé utilise une ancienne protection, que l’iPhone ne sait pas lire. Elle doit d’abord être convertie.',CLE_NON_RECONNUE:'Ce fichier n’est pas une clé privée protégée.',SAUVEGARDE_ALTEREE:'Le fichier est abîmé ou modifié, vérifié deux fois. Recharger la page et réessayer, puis prendre une autre copie.',ARCHIVE_ALTEREE:'Un élément de l’archive est abîmé.',ARCHIVE_INCOMPLETE:'L’archive est incomplète.',FORMAT:'Fichier non reconnu.'};
+const oct_=async i=>{const f=$(i).files[0];if(!f)throw Error('Choisis tous les fichiers.');return new Uint8Array(await f.arrayBuffer());};
+const agir=(b,e,f)=>$(b).onclick=async()=>{$(b).disabled=true;$(e).textContent='En cours…';try{$(e).textContent=await f();}catch(x){$(e).textContent='Échec. '+(E[x.message]??(/^[A-Z_]+$/.test(x.message)?x.message:x.message||'Fichier non reconnu.'));}$(b).disabled=false;};
+agir('ouvrir','eo',async()=>{$('res').replaceChildren();const ph=$('ph').value.trim();$('ph').value='';const cle=await XH.ouvrirCle(new TextDecoder().decode(await oct_('cl')),ph);const lit=async()=>XH.tout(await oct_('sv'),cle);const r=await lit().catch(x=>{if(/ALTEREE/.test(x.message))return lit();throw x;});
+ if(r.type==='fichier')return'Ce fichier s’ouvre, mais ce n’est PAS une sauvegarde de Xel.';
+ let q=[];try{q=Object.keys(JSON.parse(new TextDecoder().decode(r.fichiers.get('version-active/manifeste.json'))).modules);}catch{}
+ const code=q.includes('worker.mjs')&&q.every(n=>r.fichiers.has('version-active/modules/'+n)),i=r.xel?.inventaire??{},n={conversations:'Conversations',memoire:'Mémoire',connaissances:'Connaissances',identite:'Identité',parametres:'Réglages',progression:'Progression'};let m=!code,w=false;
+ const L=Object.entries(n).map(([k,l])=>{if(/^(incluse|registre-inclus)$/.test(i[k]))return'✓ '+l;if(i[k]==='non-enregistree'){w||=k!=='progression';return'– '+l+' : rien d’enregistré à cette date';}m=true;return'✗ MANQUE : '+l;});
+ return(m?'SAUVEGARDE INCOMPLÈTE. Ne pas s’y fier seule.':w?'Sauvegarde vérifiée, mais une partie est vide. Est-ce normal ?':'Sauvegarde complète et vérifiée.')+(r.xel?'\nDate : '+new Date(r.xel.at).toLocaleString('fr-FR'):'')+'\n'+[...L,(code?'✓ ':'✗ MANQUE : ')+'Code de Xel'].join('\n');});
+if('serviceWorker'in navigator&&isSecureContext&&location.protocol!=='file:')navigator.serviceWorker.register('sw.js').then(()=>navigator.serviceWorker.ready).then(()=>{$('hors').textContent='✓ Enregistré sur cet appareil : fonctionne aussi sans Internet.';},()=>{});
+</script></body></html>
